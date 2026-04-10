@@ -1,0 +1,52 @@
+#!/bin/sh
+
+BASE="/overlay"
+CURRENT="$BASE/current"
+SNAPDIR="$BASE/snapshots"
+
+cmd="$1"
+shift
+
+case "$cmd" in
+
+  snap)
+    name="${1:-snap-$(date +%Y%m%d-%H%M%S)}"
+    echo "[ANS] creating snapshot: $name"
+    btrfs subvolume snapshot -r "$CURRENT" "$SNAPDIR/$name"
+    ;;
+
+  list)
+    echo "[ANS] snapshots:"
+    ls -1 "$SNAPDIR"
+    ;;
+
+  rollback)
+    target="$1"
+    if [ -z "$target" ]; then
+      echo "[ANS] usage: ans rollback <snapshot>"
+      exit 1
+    fi
+
+    echo "[ANS] rolling back to: $target"
+
+    # safety guard
+    if [ ! -d "$SNAPDIR/$target" ]; then
+      echo "[ANS] snapshot not found"
+      exit 1
+    fi
+
+    echo "[ANS] removing current subvolume"
+    btrfs subvolume delete "$CURRENT"
+
+    echo "[ANS] restoring snapshot"
+    btrfs subvolume snapshot "$SNAPDIR/$target" "$CURRENT"
+    ;;
+
+  *)
+    echo "ANS - simple btrfs snapshot tool"
+    echo "usage:"
+    echo "  ans snap [name]"
+    echo "  ans list"
+    echo "  ans rollback <snapshot>"
+    ;;
+esac
