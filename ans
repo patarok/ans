@@ -1,52 +1,137 @@
 #!/bin/sh
 
+VERSION="0.0.3"
+
 BASE="/overlay"
 CURRENT="$BASE/current"
 SNAPDIR="$BASE/snapshots"
 
-cmd="$1"
-shift
+VERBOSE=0
+TRACE=0
+CMD="$1"
 
-case "$cmd" in
+shift || true
+
+print_help() {
+cat <<EOF
+ans - btrfs snapshot tool (light ops wrapper)
+
+Usage:
+  ans snap [name]
+  ans list
+  ans rollback <name>
+
+Flags:
+  -? / --help      Show help
+  -v / --version   Show version
+  -V               Verbose output
+  -T               Trace mode (PID + step logging)
+
+Examples:
+  ans snap before-update
+  ans -V snap test
+  ans -T snap test
+EOF
+}
+
+log() {
+  [ "$VERBOSE" -eq 1 ] && echo "[ans pid=$$ cmd=$CMD] $*"
+}
+
+trace() {
+  [ "$TRACE" -eq 1 ] && echo "[TRACE pid=$$ cmd=$CMD] $*"
+}
+
+run() {
+  trace "EXEC: $*"
+  "$@"
+  rc=$?
+  trace "EXIT: $* (rc=$rc)"
+  return $rc
+}
+
+# ---------------- FLAGS ----------------
+
+case "$CMD" in
+  -v|--version)
+    echo "ans version $VERSION"
+    exit 0
+    ;;
+
+  -?|-h|--help|"")
+    print_help
+    exit 0
+    ;;
+esac
+
+# optional flags after command
+if [ "$CMD" = "-V" ]; then
+  VERBOSE=1
+  shift
+  CMD="$1"
+  shift || true
+fi
+
+if [ "$CMD" = "-T" ]; then
+  TRACE=1
+  shift
+  CMD="$1"
+  shift || true
+fi
+
+# ---------------- COMMANDS ----------------
+
+case "$CMD" in
 
   snap)
-    name="${1:-snap-$(date +%Y%m%d-%H%M%S)}"
-    echo "[ANS] creating snapshot: $name"
-    btrfs subvolume snapshot -r "$CURRENT" "$SNAPDIR/$name"
+    NAME="${1:-snap-$(date +%Y%m%d-%H%M%S)}"
+
+    log "START snapshot: $NAME"
+    trace "SOURCE=$CURRENT"
+    trace "TARGET=$SNAPDIR/$NAME"
+
+    if [ ! -d "$SNAPDIR" ]; then
+      trace "creating snapshot dir"
+      mkdir -p "$SNAPDIR"
+    fi
+
+    run btrfs subvolume snapshot -r "$CURRENT" "$SNAPDIR/$NAME"
+
+    log "DONE snapshot: $NAME"
     ;;
 
   list)
-    echo "[ANS] snapshots:"
-    ls -1 "$SNAPDIR"
+    echo "[ans] snapshots:"
+    ls -lh "$SNAPDIR"
     ;;
 
   rollback)
-    target="$1"
-    if [ -z "$target" ]; then
-      echo "[ANS] usage: ans rollback <snapshot>"
+    TARGET="$1"
+
+    if [ -z "$TARGET" ]; then
+      echo "[ans] ERROR: missing snapshot name"
       exit 1
     fi
 
-    echo "[ANS] rolling back to: $target"
-
-    # safety guard
-    if [ ! -d "$SNAPDIR/$target" ]; then
-      echo "[ANS] snapshot not found"
+    if [ ! -d "$SNAPDIR/$TARGET" ]; then
+      echo "[ans] ERROR: snapshot not found"
       exit 1
     fi
 
-    echo "[ANS] removing current subvolume"
-    btrfs subvolume delete "$CURRENT"
+    log "START rollback -> $TARGET"
 
-    echo "[ANS] restoring snapshot"
-    btrfs subvolume snapshot "$SNAPDIR/$target" "$CURRENT"
+    trace "deleting current subvolume"
+    run btrfs subvolume delete "$CURRENT"
+
+    trace "restoring snapshot"
+    run btrfs subvolume snapshot "$SNAPDIR/$TARGET" "$CURRENT"
+
+    log "DONE rollback"
     ;;
 
   *)
-    echo "ANS - simple btrfs snapshot tool"
-    echo "usage:"
-    echo "  ans snap [name]"
-    echo "  ans list"
-    echo "  ans rollback <snapshot>"
+    echo "[ans] unknown command: $CMD"
+    print_help
+    exit 1
     ;;
 esac
